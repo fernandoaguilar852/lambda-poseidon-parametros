@@ -1,0 +1,384 @@
+openapi: 3.0.3
+info:
+  title: Poseidon - API de Parámetros
+  version: 1.0.0
+  description: |
+    Contrato de la Lambda `poseidon-parametros-prod` (handler `index.handler`), expuesta en la API HTTP
+    `poseidon-api-prod`. Parámetros de negocio **por empresa** (tenant) y **versionados por vigencia**: valores que
+    no se programan en el código (retenciones, tarifas de ICA, etc.) y que pueden cambiar con el tiempo.
+
+    **Versionado por vigencia.** Cada parámetro tiene una `clave`, un `valor` (cualquier JSON distinto de `null`) y un
+    rango de vigencia (`vigenteDesde`, `vigenteHasta`; `vigenteHasta = null` significa "sin fin"). Para una misma
+    clave puede haber varias versiones. El sistema usa la versión **vigente en la fecha del documento**.
+    La API **no valida que las vigencias de una misma clave no se traslapen**; solo impide dos versiones con la misma
+    fecha de inicio.
+
+    **Claves que usa hoy el sistema** (la liquidación de manifiestos las exige; sin ellas la creación de un manifiesto falla):
+    - `retencion_fuente_pct`: porcentaje de retención en la fuente, número de 0 a 100.
+    - `retencion_ica_por_mil`: tarifa de ICA por mil, número de 0 a 20 con máximo dos decimales.
+
+    **No hay borrado.** `DELETE` **cierra** la vigencia con la fecha de hoy (hora de Colombia).
+
+    **Autenticación.** Todas las rutas exigen un **ID token** de Cognito (`Authorization: Bearer <token>`), validado
+    por el autorizador JWT de API Gateway; el token debe traer `sub` y `custom:tenant_id`. La empresa se toma **solo**
+    del token. El usuario debe estar registrado y activo.
+
+    **Autorización por rol:** lectura para `consulta` o superior; **crear, editar y cerrar solo `admin`**.
+
+    **Encabezados obligatorios:** `message-uuid` y `request-app-id`. El `POST` exige además `Idempotency-Key`.
+
+    **Formato de respuesta.** Siempre un objeto con `headers`, `messageResponse` y `data` (más `pagination` en el listado) o `errors`.
+  contact:
+    name: Hidrasoft S.A.S. - Equipo de desarrollo
+
+servers:
+  - url: https://5e8cpcgbwl.execute-api.us-east-1.amazonaws.com
+    description: Producción (ambiente RNDC de pruebas)
+
+security:
+  - cognitoIdToken: []
+
+tags:
+  - name: Parámetros
+    description: Parámetros de negocio versionados por vigencia
+
+paths:
+  /v1/parametros:
+    get:
+      tags: [Parámetros]
+      summary: Listar parámetros
+      description: |
+        Lista paginada ordenada por **clave** y, dentro de cada clave, de la vigencia más reciente a la más antigua.
+        `pageSize` y `pageNumber` son **obligatorios**. Rol mínimo: `consulta`.
+        Para obtener el valor aplicable en una fecha use `clave` + `vigenteEn`.
+      operationId: listarParametros
+      parameters:
+        - $ref: '#/components/parameters/MessageUuid'
+        - $ref: '#/components/parameters/RequestAppId'
+        - name: pageSize
+          in: query
+          required: true
+          description: Registros por página (1 a 200).
+          schema: { type: integer, minimum: 1, maximum: 200, example: 20 }
+        - name: pageNumber
+          in: query
+          required: true
+          description: Número de página, desde 1.
+          schema: { type: integer, minimum: 1, example: 1 }
+        - name: clave
+          in: query
+          description: Clave **exacta** del parámetro.
+          schema: { type: string, minLength: 1, example: retencion_fuente_pct }
+        - name: vigenteEn
+          in: query
+          description: Solo versiones vigentes en esa fecha (`vigenteDesde <= fecha` y `vigenteHasta` nulo o `>= fecha`).
+          schema: { type: string, format: date, example: '2026-12-16' }
+      responses:
+        '200':
+          description: Página de parámetros.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListaParametros' }
+              example:
+                headers: { httpStatusCode: 200, httpStatusDesc: OK, messageUuid: 8d36226a-9e4e-4d93-95cb-6d0c26f3e101, requestAppId: poseidon-front, requestDatetime: '2026-12-16T14:50:00.000Z' }
+                messageResponse: { responseCode: '200', responseMessage: Operación exitosa, responseDetails: La solicitud se procesó correctamente. }
+                data:
+                  - { id: 3f2b6f0e-6a53-4f3a-9e0b-0f6b1f1d8a11, clave: retencion_fuente_pct, valor: 1, vigenteDesde: '2026-01-01', vigenteHasta: null, createdAt: '2026-12-16T14:30:00.000Z' }
+                pagination: { totalElement: 1, pageSize: 20, pageNumber: 1, hasMoreElements: false }
+        '400': { $ref: '#/components/responses/SolicitudInvalida' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/Prohibido' }
+        '500': { $ref: '#/components/responses/ErrorInterno' }
+
+    post:
+      tags: [Parámetros]
+      summary: Crear una versión de un parámetro
+      description: |
+        Crea una versión de la `clave`. Si no se envía `vigenteDesde`, se usa **hoy** (fecha de Colombia).
+        `valor` puede ser cualquier JSON (número, texto, objeto, arreglo, booleano) **excepto `null`**.
+        Solo `admin`.
+
+        **Idempotencia.** Reenviar la misma `Idempotency-Key` con el mismo cuerpo devuelve la respuesta original sin
+        crear otro registro; la misma clave con una solicitud distinta responde 409.
+      operationId: crearParametro
+      parameters:
+        - $ref: '#/components/parameters/MessageUuid'
+        - $ref: '#/components/parameters/RequestAppId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CrearParametro' }
+            example:
+              clave: retencion_ica_por_mil
+              valor: 9.66
+              vigenteDesde: '2026-01-01'
+      responses:
+        '201':
+          description: Parámetro creado.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaParametro' }
+        '400':
+          description: |
+            Datos inválidos (clave vacía, `valor` nulo o ausente, fecha mal formada, campos no permitidos),
+            `vigenteHasta` anterior a `vigenteDesde`, cuerpo ausente, o falta `Idempotency-Key` / `message-uuid` /
+            `request-app-id`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaError' }
+              example:
+                headers: { httpStatusCode: 400, httpStatusDesc: BAD_REQUEST, messageUuid: 8d36226a-9e4e-4d93-95cb-6d0c26f3e101, requestAppId: poseidon-front, requestDatetime: '2026-12-16T14:50:00.000Z' }
+                messageResponse: { responseCode: '400', responseMessage: Solicitud incorrecta, responseDetails: Los datos enviados son inválidos o están mal formateados. }
+                errors: [{ errorCode: '400', errorDetail: vigenteHasta no puede ser anterior a vigenteDesde }]
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/Prohibido' }
+        '409':
+          description: Ya existe esa clave con la misma fecha de inicio de vigencia, o la `Idempotency-Key` ya se usó con una solicitud distinta.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaError' }
+        '500': { $ref: '#/components/responses/ErrorInterno' }
+
+  /v1/parametros/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdParametro'
+      - $ref: '#/components/parameters/MessageUuid'
+      - $ref: '#/components/parameters/RequestAppId'
+    get:
+      tags: [Parámetros]
+      summary: Obtener un parámetro
+      description: Devuelve la versión indicada (vigente o no). Rol mínimo `consulta`.
+      operationId: obtenerParametro
+      responses:
+        '200':
+          description: Parámetro encontrado.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaParametro' }
+        '400': { $ref: '#/components/responses/SolicitudInvalida' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/Prohibido' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '500': { $ref: '#/components/responses/ErrorInterno' }
+
+    put:
+      tags: [Parámetros]
+      summary: Editar el valor o el fin de vigencia
+      description: |
+        Solo se pueden cambiar `valor` y `vigenteHasta`; **no** la `clave` ni `vigenteDesde`. Hay que enviar al menos
+        uno. `vigenteHasta: null` reabre la vigencia (sin fin). `vigenteHasta` no puede ser anterior al `vigenteDesde`
+        del parámetro. Solo `admin`.
+      operationId: editarParametro
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EditarParametro' }
+            example:
+              valor: 11
+      responses:
+        '200':
+          description: Parámetro actualizado.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaParametro' }
+        '400':
+          description: Cuerpo vacío o sin campos, campos no permitidos (incluye `clave` y `vigenteDesde`), valor nulo, fecha mal formada, o `vigenteHasta` anterior a `vigenteDesde`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaError' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/Prohibido' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '500': { $ref: '#/components/responses/ErrorInterno' }
+
+    delete:
+      tags: [Parámetros]
+      summary: Cerrar la vigencia de un parámetro
+      description: |
+        **No borra.** Pone `vigenteHasta` en la fecha de hoy (Colombia). Si la vigencia ya estaba cerrada
+        (`vigenteHasta` hoy o antes) devuelve el parámetro sin cambios, sin extender nada. Si la vigencia **aún no
+        inicia** (`vigenteDesde` posterior a hoy) responde 409. Solo `admin`.
+      operationId: cerrarParametro
+      responses:
+        '200':
+          description: Parámetro con la vigencia cerrada (o tal como estaba, si ya estaba cerrado).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaParametro' }
+        '400': { $ref: '#/components/responses/SolicitudInvalida' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/Prohibido' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409':
+          description: La vigencia aún no inicia; no se puede cerrar con la fecha de hoy.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RespuestaError' }
+              example:
+                headers: { httpStatusCode: 409, httpStatusDesc: CONFLICT, messageUuid: 8d36226a-9e4e-4d93-95cb-6d0c26f3e101, requestAppId: poseidon-front, requestDatetime: '2026-12-16T14:50:00.000Z' }
+                messageResponse: { responseCode: '409', responseMessage: Conflicto de recursos, responseDetails: La operación genera un conflicto con el estado actual del recurso. }
+                errors: [{ errorCode: '409', errorDetail: 'La vigencia aún no inicia; no se puede cerrar con fecha de hoy' }]
+        '500': { $ref: '#/components/responses/ErrorInterno' }
+
+components:
+  securitySchemes:
+    cognitoIdToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: ID token de Cognito (pool `us-east-1_YJdKEkmQ2`) con `sub` y `custom:tenant_id`. No usar access token.
+
+  parameters:
+    MessageUuid:
+      name: message-uuid
+      in: header
+      required: true
+      description: Identificador de la solicitud. Se devuelve en `headers.messageUuid` de la respuesta.
+      schema: { type: string, example: 8d36226a-9e4e-4d93-95cb-6d0c26f3e101 }
+    RequestAppId:
+      name: request-app-id
+      in: header
+      required: true
+      description: Identificador de la aplicación que llama. Se devuelve en `headers.requestAppId`.
+      schema: { type: string, example: poseidon-front }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Clave única por operación (máx. 100 caracteres). Reutilizarla solo para reintentar la misma operación.
+      schema: { type: string, maxLength: 100, example: crear-parametro-001 }
+    IdParametro:
+      name: id
+      in: path
+      required: true
+      description: UUID del parámetro. Un id mal formado se responde igual que uno inexistente (404).
+      schema: { type: string, format: uuid }
+
+  schemas:
+    ValorParametro:
+      description: Cualquier valor JSON (número, texto, booleano, objeto o arreglo) **excepto `null`**.
+      nullable: false
+      example: 9.66
+
+    CrearParametro:
+      type: object
+      additionalProperties: false
+      required: [clave, valor]
+      properties:
+        clave: { type: string, minLength: 1, maxLength: 100, description: Identificador del parámetro (se recorta de espacios)., example: retencion_ica_por_mil }
+        valor: { $ref: '#/components/schemas/ValorParametro' }
+        vigenteDesde: { type: string, format: date, description: Inicio de la vigencia (AAAA-MM-DD). Si se omite, hoy en Colombia. }
+        vigenteHasta: { type: string, format: date, nullable: true, description: 'Fin de la vigencia; `null` o ausente = sin fin. No puede ser anterior a `vigenteDesde`.' }
+
+    EditarParametro:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      description: Al menos uno de los dos campos. No admite `clave` ni `vigenteDesde`.
+      properties:
+        valor: { $ref: '#/components/schemas/ValorParametro' }
+        vigenteHasta: { type: string, format: date, nullable: true, description: '`null` reabre la vigencia (sin fin).' }
+
+    Parametro:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        clave: { type: string }
+        valor: { description: Valor JSON del parámetro., example: 1 }
+        vigenteDesde: { type: string, format: date }
+        vigenteHasta: { type: string, format: date, nullable: true }
+        createdAt: { type: string, format: date-time }
+
+    EncabezadoRespuesta:
+      type: object
+      properties:
+        httpStatusCode: { type: integer, example: 200 }
+        httpStatusDesc: { type: string, example: OK }
+        messageUuid: { type: string, description: Eco del encabezado `message-uuid`. }
+        requestAppId: { type: string, description: Eco del encabezado `request-app-id`. }
+        requestDatetime: { type: string, format: date-time }
+
+    MensajeRespuesta:
+      type: object
+      properties:
+        responseCode: { type: string, example: '200' }
+        responseMessage: { type: string, example: Operación exitosa }
+        responseDetails: { type: string, example: La solicitud se procesó correctamente. }
+
+    Paginacion:
+      type: object
+      properties:
+        totalElement: { type: integer, description: Total de registros que cumplen el filtro. }
+        pageSize: { type: integer }
+        pageNumber: { type: integer }
+        hasMoreElements: { type: boolean }
+
+    ListaParametros:
+      type: object
+      properties:
+        headers: { $ref: '#/components/schemas/EncabezadoRespuesta' }
+        messageResponse: { $ref: '#/components/schemas/MensajeRespuesta' }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Parametro' }
+        pagination: { $ref: '#/components/schemas/Paginacion' }
+
+    RespuestaParametro:
+      type: object
+      properties:
+        headers: { $ref: '#/components/schemas/EncabezadoRespuesta' }
+        messageResponse: { $ref: '#/components/schemas/MensajeRespuesta' }
+        data: { $ref: '#/components/schemas/Parametro' }
+
+    ErrorItem:
+      type: object
+      properties:
+        errorCode: { type: string, example: '400' }
+        errorDetail: { type: string, description: 'Mensaje legible. En validación incluye el campo, ej. `vigenteDesde: Invalid ISO date`; con varios campos inválidos viene un elemento por error.' }
+
+    RespuestaError:
+      type: object
+      properties:
+        headers: { $ref: '#/components/schemas/EncabezadoRespuesta' }
+        messageResponse: { $ref: '#/components/schemas/MensajeRespuesta' }
+        errors:
+          type: array
+          items: { $ref: '#/components/schemas/ErrorItem' }
+
+  responses:
+    SolicitudInvalida:
+      description: Parámetros inválidos (por ejemplo falta `pageSize`/`pageNumber` o `vigenteEn` mal formado) o faltan los encabezados `message-uuid` / `request-app-id`.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RespuestaError' }
+    NoAutenticado:
+      description: Token ausente, vencido o sin `custom:tenant_id` (API Gateway responde `{"message":"Unauthorized"}` si el JWT es inválido).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RespuestaError' }
+    Prohibido:
+      description: El usuario no está registrado o está inactivo, o su rol no alcanza (escritura exige `admin`).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RespuestaError' }
+          example:
+            headers: { httpStatusCode: 403, httpStatusDesc: FORBIDDEN, messageUuid: 8d36226a-9e4e-4d93-95cb-6d0c26f3e101, requestAppId: poseidon-front, requestDatetime: '2026-12-16T14:50:00.000Z' }
+            messageResponse: { responseCode: '403', responseMessage: Acceso denegado, responseDetails: No tiene permiso para esta operación. }
+            errors: [{ errorCode: '403', errorDetail: Su rol no permite esta operación }]
+    NoEncontrado:
+      description: El parámetro no existe (o el id está mal formado).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RespuestaError' }
+          example:
+            headers: { httpStatusCode: 404, httpStatusDesc: NOT_FOUND, messageUuid: 8d36226a-9e4e-4d93-95cb-6d0c26f3e101, requestAppId: poseidon-front, requestDatetime: '2026-12-16T14:50:00.000Z' }
+            messageResponse: { responseCode: '404', responseMessage: Recurso no encontrado, responseDetails: El recurso solicitado no existe o no está disponible. }
+            errors: [{ errorCode: '404', errorDetail: Parámetro no encontrado }]
+    ErrorInterno:
+      description: Error inesperado. El detalle no se expone al cliente (revisar CloudWatch con el `messageUuid`).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RespuestaError' }
