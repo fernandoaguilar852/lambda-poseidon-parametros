@@ -16,12 +16,13 @@ JWT de Cognito. **Autocontenida**. No publica en SQS.
 Contrato completo en `swagger.yaml` (OpenAPI 3.0.3).
 
 ## Claves que el sistema necesita
-La liquidación de **manifiestos** lee estas dos claves vigentes en la fecha del manifiesto; **sin ellas crear un
-manifiesto falla** ("Falta el parámetro ... vigente en ..."). Hay que cargarlas para cada empresa:
-| Clave | Valor |
-|---|---|
-| `retencion_fuente_pct` | número de 0 a 100 (porcentaje) |
-| `retencion_ica_por_mil` | número de 0 a 20, máximo dos decimales (por mil) |
+Estas claves las leen otras lambdas; **sin ellas fallan** las operaciones indicadas. Hay que cargarlas para cada empresa:
+| Clave | Valor | Quién la usa |
+|---|---|---|
+| `retencion_fuente_pct` | número de 0 a 100 (porcentaje) | liquidación de **manifiestos** (y viajes) |
+| `retencion_ica_por_mil` | número de 0 a 20, máximo dos decimales (por mil) | liquidación de **manifiestos** (y viajes) |
+| `horas_pacto_cargue_default` | objeto `{"horas": n, "minutos": n}` | **remesas**, si la remesa no trae `pactoCargue` |
+| `horas_pacto_descargue_default` | objeto `{"horas": n, "minutos": n}` | **remesas**, si la remesa no trae `pactoDescargue` |
 
 Los valores oficiales los define la empresa/contabilidad: **no hay valores por defecto** en el sistema.
 Ojo: la API no impide vigencias traslapadas de una misma clave, solo dos versiones con el mismo `vigenteDesde`.

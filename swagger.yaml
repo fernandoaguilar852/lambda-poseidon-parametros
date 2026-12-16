@@ -13,9 +13,10 @@ info:
     La API **no valida que las vigencias de una misma clave no se traslapen**; solo impide dos versiones con la misma
     fecha de inicio.
 
-    **Claves que usa hoy el sistema** (la liquidación de manifiestos las exige; sin ellas la creación de un manifiesto falla):
-    - `retencion_fuente_pct`: porcentaje de retención en la fuente, número de 0 a 100.
-    - `retencion_ica_por_mil`: tarifa de ICA por mil, número de 0 a 20 con máximo dos decimales.
+    **Claves que usa hoy el sistema** (otras lambdas las leen; sin ellas fallan las operaciones indicadas):
+    - `retencion_fuente_pct`: porcentaje de retención en la fuente, número de 0 a 100 (liquidación de manifiestos y viajes).
+    - `retencion_ica_por_mil`: tarifa de ICA por mil, número de 0 a 20 con máximo dos decimales (liquidación de manifiestos y viajes).
+    - `horas_pacto_cargue_default` y `horas_pacto_descargue_default`: objeto `{"horas": n, "minutos": n}` (remesas sin pacto propio).
 
     **No hay borrado.** `DELETE` **cierra** la vigencia con la fecha de hoy (hora de Colombia).
 
