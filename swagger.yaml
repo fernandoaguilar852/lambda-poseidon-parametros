@@ -17,6 +17,7 @@ info:
     - `retencion_fuente_pct`: porcentaje de retención en la fuente, número de 0 a 100 (liquidación de manifiestos y viajes).
     - `retencion_ica_por_mil`: tarifa de ICA por mil, número de 0 a 20 con máximo dos decimales (liquidación de manifiestos y viajes).
     - `horas_pacto_cargue_default` y `horas_pacto_descargue_default`: objeto `{"horas": n, "minutos": n}` (remesas sin pacto propio).
+    - Opcionales: `nit_monitoreo_flota` (texto con el NIT por defecto de monitoreo de flota, para manifiestos) y `max_remesas_por_manifiesto` (entero positivo, tope de remesas por manifiesto).
 
     **No hay borrado.** `DELETE` **cierra** la vigencia con la fecha de hoy (hora de Colombia).
 
@@ -271,7 +272,7 @@ components:
       properties:
         clave: { type: string, minLength: 1, maxLength: 100, description: Identificador del parámetro (se recorta de espacios)., example: retencion_ica_por_mil }
         valor: { $ref: '#/components/schemas/ValorParametro' }
-        vigenteDesde: { type: string, format: date, description: Inicio de la vigencia (AAAA-MM-DD). Si se omite, hoy en Colombia. }
+        vigenteDesde: { type: string, format: date, description: 'Inicio de la vigencia (AAAA-MM-DD). Si se omite, hoy en Colombia.' }
         vigenteHasta: { type: string, format: date, nullable: true, description: 'Fin de la vigencia; `null` o ausente = sin fin. No puede ser anterior a `vigenteDesde`.' }
 
     EditarParametro:
